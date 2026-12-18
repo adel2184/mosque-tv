@@ -1,0 +1,69 @@
+name: Publish verified Mosque TV 2.5.3
+on:
+  push:
+    branches: ['codex/release-2.5.3']
+permissions:
+  contents: write
+  actions: read
+concurrency: signed-android-release
+jobs:
+  publish:
+    if: github.repository == 'adel2184/mosque-tv' && github.ref == 'refs/heads/codex/release-2.5.3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify the original signed files and publish only v2.5.3
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import hashlib, json, pathlib, subprocess
+          repo = 'adel2184/mosque-tv'
+          source = '86be0412885d587be74edd1990881cf4050fbbc8'
+          tag = 'v2.5.3'
+          manifest = {
+              'INSTALL_AR.txt': ('e880d1273b5592eec6ab9c263e8d425fb81ea5cb', '9dbf17a04517e60331dc753ac879a5a9e2c7c2502efd0618d6e7b7977c46c6d3', 11762),
+              'mosque-display-tv.apk': ('a2ef56cc57ce42a1657cf1e3da8821b0af82aa13', '05c6c6e60bc606cb066b0193f1d45cefa0490e900d2697f2ccc0d871dfc5c79a', 1657450),
+              'README_TV_AR.md': ('be30940086da94862231da92db70eabad52c7258', '3fd5bfca39a2f161d0380d72c36e3f95c606fde5d928a74f7b0b834e8233a1d9', 14290),
+              'SETUP_AR.md': ('4dee837388c2798f2536386fba53a6b62584de02', 'c0715211e432725d271b70e615d3643cfa1566473c84332c6017e24debab5714', 7182),
+              'SHA256SUMS.txt': ('fca605484cdc6517c7d409d7883ad9b60d2e3ecb', '9b745704fbcdeb8b2de371394a19606e4ac9814aef98a1c075672f7413b4ba3b', 166),
+              'TEST_REPORT_TV.md': ('4687c2b4c4ac0eebb0933b58c59de15daebc041c', 'ab98cb4e96efaefd7c8eda6936024d0bc59e0cb666e99df83c372b3e3e5686cb', 54062),
+              'update.json': ('1bd9e6011050416763e8f16298ba40535931fe27', '54b30eefd4c0dbae14d4b556ce3413669c0a6af7536434911a1310daf79eb046', 281),
+              'RELEASE_NOTES_AR.txt': ('8c16109e30756ab308e03adc9391fd6eadeda3d7', 'd0d143319389498b46918313d5df1bbb21d190766175fda7a39a162b46d287aa', 1466),
+          }
+          def gh(*args):
+              return subprocess.check_output(['gh', *args])
+          def api(path):
+              return json.loads(gh('api', 'repos/' + repo + '/' + path))
+          def require(test, msg):
+              if not test:
+                  raise SystemExit(msg)
+          require(api('git/ref/heads/main')['object']['sha'] == source, 'Unexpected main revision')
+          require(api('releases/latest')['tag_name'] == 'v2.5.2', 'Previous stable release changed')
+          require(api('actions/runs/50370104136')['conclusion'] == 'success', 'Source checks failed')
+          require(not any(r['ref']=='refs/tags/'+tag for r in api('git/matching-refs/tags/'+tag)), 'Tag already exists')
+          require(not any(r['tag_name']==tag for r in api('releases?per_page=100')), 'Release already exists')
+          for name, (blob, sha, size) in manifest.items():
+              data = gh('api', '-H', 'Accept: application/vnd.github.raw+json', 'repos/'+repo+'/git/blobs/'+blob)
+              require(len(data)==size and hashlib.sha256(data).hexdigest()==sha, 'Input mismatch '+name)
+              pathlib.Path(name).write_bytes(data)
+          notes='RELEASE_NOTES_AR.txt'
+          assets=sorted(set(manifest)-{notes})
+          feed=json.loads(pathlib.Path('update.json').read_bytes())
+          require(feed['versionName']=='2.5.3' and feed['versionCode']==18 and feed['apk']['sha256']==manifest['mosque-display-tv.apk'][1], 'Unexpected feed')
+          print('All seven attachments and release notes verified.')
+          gh('release','create',tag,'--repo',repo,'--target',source,'--title',tag,'--draft','--notes-file',notes,*assets)
+          drafts = [r for r in api('releases?per_page=100') if r['tag_name']==tag and r['draft']]
+          require(len(drafts)==1, 'Expected a single draft')
+          draft = drafts[0]
+          require(draft['target_commitish']==source and not draft['prerelease'], 'Unexpected draft target')
+          files = draft['assets']
+          require(sorted(f['name'] for f in files)==assets, 'Incomplete draft')
+          for f in files:
+              _, expected, size = manifest[f['name']]
+              require(f['state']=='uploaded' and f['size']==size and f.get('digest')=='sha256:'+expected, 'Incorrect release asset '+f['name'])
+          require(api('git/ref/heads/main')['object']['sha']==source and api('releases/latest')['tag_name']=='v2.5.2', 'Release changed')
+          print('Seven draft attachment digests match. Publishing v2.5.3.')
+          result = json.loads(gh('api','--method','PATCH','repos/'+repo+'/releases/'+str(draft['id']),'-F','draft=false','-f','make_latest=true'))
+          require(not result['draft'] and result['tag_name']==tag, 'Unexpected published release')
+          print(result['html_url'])
