@@ -177,9 +177,15 @@ public final class UpdateManager {
                 JSONObject metadata = findAsset(assets, metadataAsset);
                 String feedUrl = metadata.getString("browser_download_url");
                 if (!UpdateRules.repoAsset(feedUrl, owner, repository, tag, metadataAsset)) throw new Rejected("رابط بيانات التحديث خارج المستودع المحدد.");
-                JSONObject offered = new JSONObject(new String(fetch(feedUrl, 64 * 1024, token), StandardCharsets.UTF_8));
+                byte[] feedBytes = fetch(feedUrl, 64 * 1024, token);
+                String feedHash = UpdateRules.hex(MessageDigest.getInstance("SHA-256").digest(feedBytes));
+                if (!UpdateRules.matchesPublishedDigest(assetDigest(metadata), feedHash))
+                    throw new Rejected("بصمة بيانات التحديث لا تطابق الإصدار المنشور.");
+                JSONObject offered = new JSONObject(new String(feedBytes, StandardCharsets.UTF_8));
                 if (offered.getInt("schemaVersion") != 1 || !activity.getPackageName().equals(offered.getString("packageName")))
                     throw new Rejected("بيانات التحديث لا تخص هذا التطبيق.");
+                if (!UpdateRules.releaseMatches(tag, offered.getString("versionName")))
+                    throw new Rejected("رقم إصدار التحديث لا يطابق وسم الإصدار المنشور.");
                 long newCode = offered.getLong("versionCode");
                 if (newCode <= installedCode) { changeIf(token, "current", "الإصدار المثبت هو الأحدث في المصدر المحدد.", -1); return; }
                 JSONObject apk = offered.getJSONObject("apk");
@@ -188,10 +194,10 @@ public final class UpdateManager {
                 if (!UpdateRules.safeAssetName(name) || !name.endsWith(".apk") || !UpdateRules.sha256(sha)
                         || !UpdateRules.eligible(installedCode, newCode, offered.getInt("minSdk"), Build.VERSION.SDK_INT, size, maxApkBytes))
                     throw new Rejected("التحديث غير متوافق مع هذا التلفاز أو يتجاوز حد الحجم.");
-                if (offered.getString("versionName").length() > 64) throw new Rejected("اسم الإصدار غير صالح.");
                 JSONObject artifact = findAsset(assets, name);
                 String download = artifact.getString("browser_download_url");
-                if (artifact.getLong("size") != size || !UpdateRules.repoAsset(download, owner, repository, tag, name))
+                if (artifact.getLong("size") != size || !UpdateRules.matchesPublishedDigest(assetDigest(artifact), sha)
+                        || !UpdateRules.repoAsset(download, owner, repository, tag, name))
                     throw new Rejected("ملف التحديث لا يطابق الإصدار المحدد.");
                 offered.put("downloadUrl", download);
                 synchronized (this) { ensure(token); candidate = offered; }
@@ -200,11 +206,13 @@ public final class UpdateManager {
                 download(download, size, sha, token);
                 changeIf(token, "verifying", "جارٍ التحقق من هوية التطبيق وتوقيعه…", 100);
                 verifyApk(offered, partialFile, token);
-                ensure(token);
-                if (!partialFile.renameTo(readyFile)) throw new IOException("rename");
-                prefs.edit().putString("candidate", offered.toString()).putLong("offeredCode", newCode)
-                        .putString("repository", owner + "/" + repository).putString("resultState", "ready").apply();
-                changeIf(token, "ready", "التحديث جاهز. اختر تثبيت ثم وافق في شاشة Android.", 100);
+                synchronized (this) {
+                    ensure(token);
+                    if (!partialFile.renameTo(readyFile)) throw new IOException("rename");
+                    prefs.edit().putString("candidate", offered.toString()).putLong("offeredCode", newCode)
+                            .putString("repository", owner + "/" + repository).putString("resultState", "ready").apply();
+                    change("ready", "التحديث جاهز. اختر تثبيت ثم وافق في شاشة Android.", 100);
+                }
             } catch (Exception error) { fail(token, error); }
             finally { partialFile.delete(); }
         });
@@ -302,12 +310,11 @@ public final class UpdateManager {
     public void cancel() {
         main.post(() -> {
             if (destroyed) return;
-            generation.incrementAndGet();
+            synchronized (this) { generation.incrementAndGet(); candidate = null; }
             if (task != null) task.cancel(true);
             HttpsURLConnection active = connection; if (active != null) active.disconnect();
             pendingConfirmation = null; abandonPreviousSession();
             prefs.edit().remove("candidate").remove("offeredCode").remove("resultState").apply();
-            synchronized (this) { candidate = null; }
             worker.submit(() -> { partialFile.delete(); readyFile.delete(); });
             change(configured ? "cancelled" : "unconfigured", "أُلغي طلب التحديث؛ لم تُحذف النسخة المثبتة.", -1);
         });
@@ -360,13 +367,16 @@ public final class UpdateManager {
         if (live != null && !live.destroyed) {
             final Intent pending = confirmation; final String newState = next, newText = text;
             live.main.post(() -> {
-                if (live.destroyed) return;
+                if (live.destroyed || session != saved.getInt("sessionId", -1)) return;
                 live.pendingConfirmation = pending;
                 live.change(newState, newText, -1);
             });
         }
     }
 
+    private static String assetDigest(JSONObject asset) {
+        return asset.isNull("digest") ? null : asset.optString("digest", "");
+    }
     private JSONObject findAsset(JSONArray assets, String name) throws Exception {
         JSONObject found = null;
         for (int i = 0; i < assets.length(); i++) {
@@ -391,11 +401,20 @@ public final class UpdateManager {
             conn.setRequestProperty("Accept", "application/octet-stream, application/vnd.github+json");
             conn.setRequestProperty("Accept-Encoding", "identity");
             conn.setRequestProperty("User-Agent", "MosqueDisplay/" + installedVersion);
-            int response = conn.getResponseCode();
+            int response;
+            try {
+                response = conn.getResponseCode();
+            } catch (IOException | RuntimeException error) {
+                conn.disconnect();
+                connection = null;
+                throw error;
+            }
             if (response == 301 || response == 302 || response == 303 || response == 307 || response == 308) {
                 String location = conn.getHeaderField("Location");
                 if (location == null) { conn.disconnect(); throw new IOException("redirect"); }
-                next = new URL(new URL(next), location).toString(); conn.disconnect(); continue;
+                conn.disconnect();
+                next = new URL(new URL(next), location).toString();
+                continue;
             }
             if (response != 200) { conn.disconnect(); throw new Rejected(response == 404
                     ? "لا يوجد إصدار منشور متاح في المستودع المحدد." : "تعذر الاتصال بمصدر التحديث؛ حاول لاحقًا."); }
@@ -487,7 +506,7 @@ public final class UpdateManager {
     private void changeIf(int token, String next, String text, int percent) throws InterruptedException {
         synchronized (this) { ensure(token); change(next, text, percent); }
     }
-    private void fail(int token, Exception error) {
+    private synchronized void fail(int token, Exception error) {
         if (destroyed || generation.get() != token || error instanceof InterruptedException) return;
         String text = error instanceof Rejected ? error.getMessage()
                 : "تعذر إكمال التحديث. تحقق من الاتصال أو مساحة التخزين وحاول لاحقًا؛ العرض الحالي مستمر.";

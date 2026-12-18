@@ -13,6 +13,15 @@ public final class UpdateRulesTest {
         check(!UpdateRules.repoAsset(base+"app.apk", "mosque-owner", "other", "v2.1", "app.apk"), "wrong repo");
         check(!UpdateRules.repoAsset(base+"app.apk", "mosque-owner", "mosque-display", "v3", "app.apk"), "wrong release");
         check(!UpdateRules.repoAsset(base+"app.apk?x=1", "mosque-owner", "mosque-display", "v2.1", "app.apk"), "query");
+        check(!UpdateRules.repoAsset(base+"app%2Eapk", "mosque-owner", "mosque-display", "v2.1", "app.apk"), "literal asset path");
+        check(UpdateRules.releaseMatches("v2.5.3", "2.5.3"), "stable tag and feed");
+        check(!UpdateRules.releaseMatches("v2.5.2", "2.5.3"), "different tag and feed");
+        check(!UpdateRules.releaseMatches("v2.5.3-beta", "2.5.3-beta"), "stable versions only");
+        String hash = "a".repeat(64);
+        check(UpdateRules.matchesPublishedDigest("sha256:"+hash, hash), "published digest");
+        check(UpdateRules.matchesPublishedDigest(null, hash), "legacy provider with no digest");
+        check(!UpdateRules.matchesPublishedDigest("sha256:"+"b".repeat(64), hash), "conflicting digest");
+        check(!UpdateRules.matchesPublishedDigest("", hash), "malformed digest");
         check(!UpdateRules.allowedTransport("http://github.com/a"), "no http");
         check(!UpdateRules.allowedTransport("https://github.com.attacker.example/a"), "suffix trick");
         check(!UpdateRules.allowedTransport("https://evil@github.com/a"), "credentials");

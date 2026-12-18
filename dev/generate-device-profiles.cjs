@@ -1,11 +1,13 @@
 'use strict';
 // Data-only reader. No upstream scripts, binaries, notes, or archive paths are executed/extracted.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),zlib=require('node:zlib');
-const ROOT=path.resolve(__dirname,'..'),PIN='fe6cdcefa817da9f6facd3a17a3c5a086124f258';
+const ROOT=path.resolve(__dirname,'..'),PIN='e48b61303a96f5b1af30b9b879355d3d8863c72a';
+const PREVIOUS_PIN='fe6cdcefa817da9f6facd3a17a3c5a086124f258';
 const BASELINE_PIN='3cd274f866b71ec15e4f7d8c796514b0baa8033c';
 const sources={
   baseline:{commit:BASELINE_PIN,count:416,index:'161408be79b4051c66de1e412a11b1810e60645a7f7ac8215db5c3b2e78d3b8a',archive:'cleanyourtv-pinned.zip',tree:'cleanyourtv-tree.json'},
-  current:{commit:PIN,count:508,index:'c1cddbf09a95070d130844e731d46d72e19d33e3e6c1d3943acf5c21337263fc',archive:'cleanyourtv-'+PIN+'.zip',tree:'cleanyourtv-'+PIN+'.tree.json'}
+  previous:{commit:PREVIOUS_PIN,count:508,index:'c1cddbf09a95070d130844e731d46d72e19d33e3e6c1d3943acf5c21337263fc',archive:'cleanyourtv-'+PREVIOUS_PIN+'.zip',tree:'cleanyourtv-'+PREVIOUS_PIN+'.tree.json'},
+  current:{commit:PIN,count:542,index:'576d92e203741417287d4ee4e80a94000d01eab8f7a429ccbd3c7b79c766c4ce',archive:'cleanyourtv-'+PIN+'.zip',tree:'cleanyourtv-'+PIN+'.tree.json'}
 };
 const REPOSITORY='https://github.com/Gathin23/cleanyourtv';
 const PACKAGE=/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
@@ -86,21 +88,34 @@ function snapshot(source){
   return {profiles,license,verified};
 }
 function generate(options={}){
-  const baseline=snapshot(sources.baseline),current=snapshot(sources.current);
-  const oldById=new Map(baseline.profiles.map(row=>[row.id,row]));
-  const withdrawn=new Set();
-  for(const row of current.profiles){
-    const old=oldById.get(row.id);
-    if(!old)continue;
-    const currentNames=new Set(row.packages);
-    for(const name of old.packages)if(!currentNames.has(name))withdrawn.add(name);
+  const baseline = snapshot(sources.baseline);
+  const reviewed = snapshot(sources.previous);
+  const current = snapshot(sources.current);
+  const withdrawn = new Set();
+  // Require continuous eligibility. A name removed from any reviewed model
+  // stays excluded globally even if a newer snapshot lists it again.
+  let profiles = baseline.profiles;
+  let priorSource = baseline;
+  for (const source of [reviewed, current]) {
+    const eligibleById = new Map(profiles.map(row => [row.id, row]));
+    const priorById = new Map(priorSource.profiles.map(row => [row.id, row]));
+    for (const row of source.profiles) {
+      const prior = priorById.get(row.id);
+      if (!prior) continue;
+      const listed = new Set(row.packages);
+      for (const name of prior.packages) if (!listed.has(name)) withdrawn.add(name);
+    }
+    profiles = source.profiles.map(row => {
+      const prior = eligibleById.get(row.id);
+      const sameModel = prior && prior.brand === row.brand && prior.modelSlug === row.modelSlug
+        && row.osMajor !== null && prior.osMajor === row.osMajor;
+      const retained = sameModel
+        ? row.packages.filter(name => prior.packages.includes(name) && !withdrawn.has(name))
+        : [];
+      return {...row, packages:retained};
+    });
+    priorSource = source;
   }
-  const profiles=current.profiles.map(row=>{
-    const old=oldById.get(row.id);
-    const sameIdentity=old&&old.brand===row.brand&&old.modelSlug===row.modelSlug&&row.osMajor!==null&&old.osMajor===row.osMajor;
-    const retained=sameIdentity?row.packages.filter(name=>old.packages.includes(name)&&!withdrawn.has(name)):[];
-    return {...row,packages:retained};
-  });
   const active=new Set(profiles.flatMap(row=>row.packages));
   const previous=new Set(baseline.profiles.flatMap(row=>row.packages));
   const restoreOnly=[...previous].filter(name=>!active.has(name)).sort();
@@ -112,6 +127,7 @@ function generate(options={}){
 
 Source: ${REPOSITORY}
 Pinned commit: ${PIN}
+Intermediate review: ${PREVIOUS_PIN}
 Previous package eligibility baseline: ${BASELINE_PIN}
 Selected source files: examples/*/tv.json, examples/*/debloat.txt and LICENSE.
 
@@ -120,12 +136,12 @@ source coverage. Mosque TV has not physically validated these devices.
 Each record retains the ID, brand, an explicit single Android/Google TV major
 version when available, and a model slug derived from the ID. New records
 supply identification only. Package suggestions require inclusion for the
-same identity in both snapshots. A package withdrawn for any reviewed model
+same identity in all three snapshots. A package withdrawn for any reviewed model
 is withheld across all records. Previously eligible names retained solely
 for recovery can only restore a change recorded in the local app journal.
 
 Derived by dev/generate-device-profiles.cjs. Each selected blob and the index
-of selected blob identifiers were verified for both pins. Only data is read.
+of selected blob identifiers were verified for all three pins. Only data is read.
 Runtime package protection and operator confirmation apply on the device.
 
 Copyright (c) 2026 Gathin. MIT license reproduced verbatim in CleanYourTV-MIT.txt.
@@ -136,7 +152,7 @@ The root license also mentions the upstream Outfit font, which is not bundled.
     fs.writeFileSync(path.join(ROOT,'licenses/CleanYourTV-MIT.txt'),license);
     fs.writeFileSync(path.join(ROOT,'licenses/CleanYourTV-NOTICE.txt'),notice);
   }
-  return {document,json,license,notice,baseline,current,withdrawn:[...withdrawn].sort()};
+  return {document,json,license,notice,baseline,reviewed,current,withdrawn:[...withdrawn].sort()};
 }
 module.exports={PIN,BASELINE_PIN,sources,REPOSITORY,PACKAGE,gitBlob,normalize,modelSlug,osMajor,packages,zipReader,generate};
-if(require.main===module){const r=generate();console.log(JSON.stringify({profiles:r.document.profiles.length,verifiedBlobs:[r.baseline.verified.length,r.current.verified.length],packages:r.document.profiles.reduce((sum,row)=>sum+row.packages.length,0),missingAndroidVersion:r.document.profiles.filter(row=>row.osMajor===null).length,restoreOnly:r.document.restoreOnly,withdrawn:r.withdrawn,bytes:Buffer.byteLength(r.json),sha256:crypto.createHash('sha256').update(r.json).digest('hex')}));}
+if(require.main===module){const r=generate();console.log(JSON.stringify({profiles:r.document.profiles.length,verifiedBlobs:[r.baseline.verified.length,r.reviewed.verified.length,r.current.verified.length],packages:r.document.profiles.reduce((sum,row)=>sum+row.packages.length,0),missingAndroidVersion:r.document.profiles.filter(row=>row.osMajor===null).length,restoreOnly:r.document.restoreOnly,withdrawn:r.withdrawn,bytes:Buffer.byteLength(r.json),sha256:crypto.createHash('sha256').update(r.json).digest('hex')}));}

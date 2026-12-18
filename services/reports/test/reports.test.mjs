@@ -27,6 +27,18 @@ await test('Sanitization removes IPv4, compressed/full IPv6, MAC, email, URL, Ar
   const raw='IPv4 192.168.1.100 IPv6 2001:db8::1 full 2001:db8:0:0:0:0:0:1 MAC aa:bb:cc:dd:ee:ff mail person@example.com URL https://example.com/a?token=secret phone ٠٥٥١٢٣٤٥٦٧ token=abcdef SSID="Private Network"\nauthorization: Bearer something';
   const clean=schema.sanitize(raw);for(const secret of ['192.168','2001:db8','aa:bb','person@','https://','0551234567','abcdef','Private Network','something'])assert.ok(!clean.includes(secret),secret);assert.equal(schema.sanitize(clean),clean);assert.ok(schema.sanitize('Clock 13:17:00').includes('13:17:00'));
 });
+await test('Quoted keys and multiword private values are redacted before preview and rejected unredacted by the handler',async()=>{
+  const store=fixture(),handler=createReportsHandler({openStore:()=>store.openStore()});
+  for(const line of ['"ssid": "Demo Network"','"كلمة المرور": "Demo Network"','password=Demo Network','API Key: Demo Network','auth\u200bToken=Demo Network','"authorization":\nDemo Network']){
+    const raw=valid({notes:line+'\nRestarted the screen.'});
+    const clean=schema.prepare(raw).notes;
+    assert.ok(!clean.includes('Demo')&&!clean.includes('Network'));
+    assert.ok(clean.endsWith('\nRestarted the screen.'));
+    assert.equal(schema.sanitize(clean),clean);
+    assert.equal((await handler(req(raw))).status,400);
+  }
+  assert.equal(store.opens,0);
+});
 await test('Prepare sanitizes before literal canonical preview and does not mutate the operator input',()=>{const input=valid({message:'Contact person@example.com'}),copy=JSON.stringify(input),prepared=schema.prepare(input);assert.equal(JSON.stringify(input),copy);assert.equal(prepared.message,'Contact [redacted]');assert.equal(JSON.parse(schema.serialize(prepared)).message,prepared.message);});
 await test('Strict schema rejects unknown keys, bad enum/unit/version/UUID/consent and overlong free text',()=>{
   for(const bad of [null,[],valid({ip:'192.0.2.1'}),valid({category:'other'}),valid({consent:false}),valid({nonce:'not-uuid'}),valid({androidApi:23}),valid({androidApi:'30'}),valid({manufacturer:'Unique Device'}),valid({appVersion:'<script>'}),valid({appVersion:'01.2.3'}),valid({appVersion:'1.2.3-01'}),valid({setup:{disabledCount:1,restoredCount:0,extra:1}}),valid({setup:{disabledCount:-1,restoredCount:0}}),valid({message:'x'.repeat(2001)})])assert.throws(()=>schema.validate(bad));

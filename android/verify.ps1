@@ -24,36 +24,51 @@ try {
     try { return [System.BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() } finally { $hash.Dispose() }
   }
   $names = @($archive.Entries | ForEach-Object { $_.FullName })
-  if ((Byte-Hash (Read-ApkBytes 'assets/web/DATA_SOURCES.md')) -ne (Get-FileHash -LiteralPath (Join-Path $projectRoot 'DATA_SOURCES.md') -Algorithm SHA256).Hash.ToLowerInvariant()) {
-    throw 'Packaged data attribution differs from release source.'
+  # Verify the complete release inventory, including duplicate names and case changes.
+  $expectedEntries = @(
+    'AndroidManifest.xml','resources.arsc','classes.dex','res/drawable/mosque_icon.xml','res/drawable/tv_banner.png',
+    'META-INF/MANIFEST.MF','META-INF/MOSQUE-D.RSA','META-INF/MOSQUE-D.SF','assets/web/index.html'
+  )
+  $copiedAssets = @{
+    'assets/web/ANDROID_SOURCES_LICENSES.md' = 'android/SOURCES_LICENSES.md'
+    'assets/web/DATA_SOURCES.md' = 'DATA_SOURCES.md'
+    'assets/update-config.json' = 'android/update-config.json'
+    'assets/phone.html' = 'android/phone.html'
+    'assets/device-profiles.json' = 'android/device-profiles.json'
   }
-  if ($names | Where-Object { $_.Contains('\') }) { throw 'Invalid Windows separators in APK ZIP entries.' }
-  foreach ($required in @('AndroidManifest.xml','resources.arsc','classes.dex','assets/web/index.html','assets/web/assets/data/location-catalog.js','assets/update-config.json','assets/phone.html','assets/web/licenses/qrcodegen-MIT.txt','assets/web/licenses/adhan-MIT.txt','assets/web/licenses/hijridate-MIT.txt','assets/web/licenses/geonames-CC-BY-4.0.txt','assets/web/licenses/geonames-NOTICE.txt','assets/web/licenses/Unicode-3.0.txt','assets/web/DATA_SOURCES.md','assets/web/ANDROID_SOURCES_LICENSES.md','assets/web/assets/fonts/OFL.txt')) {
-    if ($names -notcontains $required) { throw "Required APK entry missing: $required" }
+  foreach ($file in @('index.html','report-form.js','report-schema.js','report.css')) {
+    $copiedAssets["assets/reports/$file"] = "services/reports/public/$file"
   }
-  if ($names | Where-Object { $_ -match '\.(p12|jks|keystore)$|password\.txt|^\.android-tools/' }) { throw 'Private signing or developer files leaked into APK.' }
-  foreach ($required in @('assets/device-profiles.json','assets/reports/index.html','assets/reports/report-form.js','assets/reports/report-schema.js','assets/reports/report.css','assets/web/licenses/CleanYourTV-MIT.txt','assets/web/licenses/CleanYourTV-NOTICE.txt')) {
-    if ($names -notcontains $required) { throw "Required preparation/report entry missing: $required" }
+  $webFiles = @(
+    'assets/announcements/donation-qr.jpg','assets/announcements/etiquette.svg','assets/data/location-catalog.js',
+    'assets/fonts/NotoSansArabic-Arabic.woff2','assets/fonts/NotoSansArabic-Latin.woff2','assets/fonts/OFL.txt','assets/fonts/SOURCE.txt',
+    'licenses/CleanYourTV-MIT.txt','licenses/CleanYourTV-NOTICE.txt','licenses/Unicode-3.0.txt','licenses/adhan-MIT.txt',
+    'licenses/geonames-CC-BY-4.0.txt','licenses/geonames-NOTICE.txt','licenses/hijridate-MIT.txt',
+    'licenses/location-display-names-NOTICE.txt','licenses/qrcodegen-MIT.txt'
+  )
+  foreach ($file in $webFiles) { $copiedAssets["assets/web/$file"] = $file }
+  $expectedEntries += $copiedAssets.Keys
+  if ($names.Count -ne $expectedEntries.Count -or (Compare-Object -CaseSensitive $expectedEntries $names)) {
+    throw 'APK includes missing, duplicate or unexpected entries.'
+  }
+  foreach ($asset in $copiedAssets.GetEnumerator()) {
+    $source = Join-Path $projectRoot $asset.Value
+    if ((Byte-Hash (Read-ApkBytes $asset.Key)) -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash) {
+      throw "Packaged asset differs from source: $($asset.Key)"
+    }
   }
   $deviceProfilesBytes = Read-ApkBytes 'assets/device-profiles.json'
   $deviceProfilesHash = Byte-Hash $deviceProfilesBytes
-  if ($deviceProfilesHash -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'device-profiles.json') -Algorithm SHA256).Hash.ToLowerInvariant()) { throw 'Model catalogue changed in APK.' }
   $deviceProfiles = [System.Text.Encoding]::UTF8.GetString($deviceProfilesBytes) | ConvertFrom-Json
-  if ($deviceProfiles.schemaVersion -ne 2 -or $deviceProfiles.profiles.Count -ne 508 -or
-      $deviceProfiles.source.commit -ne 'fe6cdcefa817da9f6facd3a17a3c5a086124f258' -or
+  if ($deviceProfiles.schemaVersion -ne 2 -or $deviceProfiles.profiles.Count -ne 542 -or
+      $deviceProfiles.source.commit -ne 'e48b61303a96f5b1af30b9b879355d3d8863c72a' -or
       $deviceProfiles.source.baselineCommit -ne '3cd274f866b71ec15e4f7d8c796514b0baa8033c') { throw 'Pinned community model source mismatch.' }
-  foreach ($file in @('index.html','report-form.js','report-schema.js','report.css')) {
-    if ((Byte-Hash (Read-ApkBytes ('assets/reports/' + $file))) -ne (Get-FileHash -LiteralPath (Join-Path $projectRoot ('services/reports/public/' + $file)) -Algorithm SHA256).Hash.ToLowerInvariant()) { throw "Report UI differs from source: $file" }
-  }
   $dex = Read-ApkBytes 'classes.dex'
   if ([System.Text.Encoding]::ASCII.GetString($dex,0,4) -ne "dex`n") { throw 'Invalid DEX header.' }
   if (-not [System.Text.Encoding]::ASCII.GetString($dex).Contains('https://mosque-tv-reports-adel2184.netlify.app/api/reports')) { throw 'Report receiver differs from the owner-selected service.' }
   $packedHtml = [System.Text.Encoding]::UTF8.GetString((Read-ApkBytes 'assets/web/index.html'))
   $phonePage = Read-ApkBytes 'assets/phone.html'
   $phonePageHash = Byte-Hash $phonePage
-  if ($phonePageHash -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'phone.html') -Algorithm SHA256).Hash.ToLowerInvariant()) {
-    throw 'Phone control page differs from its tested source.'
-  }
   $phoneHtml = [System.Text.Encoding]::UTF8.GetString($phonePage)
   $dexStrings = [System.Text.Encoding]::ASCII.GetString($dex)
   foreach ($route in @('/api/pairing/state','/api/pairing/apply-settings')) {
@@ -80,7 +95,6 @@ try {
   $expectedHtml = $sourceHtml.Insert($sourceHtml.IndexOf('<script id="application-code">',[StringComparison]::Ordinal), $bridgeBlock)
   $expectedHtml = $expectedHtml.Insert($expectedHtml.IndexOf('<head>',[StringComparison]::Ordinal) + 6, $policyBlock)
   if (-not [string]::Equals($packedHtml,$expectedHtml,[StringComparison]::Ordinal)) { throw 'Packaged display differs from the complete reviewed HTML, bridge or script policy.' }
-  if ((Byte-Hash (Read-ApkBytes 'assets/web/ANDROID_SOURCES_LICENSES.md')) -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'SOURCES_LICENSES.md') -Algorithm SHA256).Hash.ToLowerInvariant()) { throw 'APK license/source notes are stale.' }
   $jsonCount = 0
   $data = @{}
   foreach ($match in [regex]::Matches($packedHtml,'<script id="([^"]+)" type="application/json">([\s\S]*?)</script>')) {
@@ -105,12 +119,9 @@ try {
   $setupCalendar = $data['setup-calendar-data']
   if ($setupCalendar.rangeStart -ne '1924-08-01' -or $setupCalendar.rangeEnd -ne '2077-11-16' -or $setupCalendar.months.Count -ne 1897) { throw 'Complete local setup calendar missing.' }
   $catalogHash = Byte-Hash (Read-ApkBytes 'assets/web/assets/data/location-catalog.js')
-  $catalogPath = Join-Path $projectRoot 'assets/data/location-catalog.js'
-  if ($catalogHash -ne (Get-FileHash -LiteralPath $catalogPath -Algorithm SHA256).Hash.ToLowerInvariant()) { throw 'Bundled location catalog differs from the generated local asset.' }
   $enabled = @($data['slides-data'] | Where-Object { $_.visible -ne $false -and $_.type -eq 'text' })
   if ($enabled.Count -ne 18) { throw 'Requested adhkar are missing.' }
   $qrHash = Byte-Hash (Read-ApkBytes 'assets/web/assets/announcements/donation-qr.jpg')
-  if ($qrHash -ne (Get-FileHash -LiteralPath (Join-Path $projectRoot 'assets/announcements/donation-qr.jpg') -Algorithm SHA256).Hash.ToLowerInvariant()) { throw 'Donation QR changed in APK.' }
   if ($build.badging -notmatch "package: name='sa.mosque.display'" -or $build.badging -notmatch 'leanback-launchable-activity:') { throw 'TV launcher or package missing.' }
   if (-not $build.badging.Contains("versionCode='$versionCode'") -or -not $build.badging.Contains("versionName='$versionName'") -or $build.manifestTree -notmatch 'android.intent.category.HOME' -or $build.manifestTree -notmatch 'android.intent.category.DEFAULT') { throw 'Updated HOME candidate filter/version missing.' }
   $permissions = @([regex]::Matches($build.badging,"uses-permission: name='([^']+)'") | ForEach-Object {$_.Groups[1].Value})

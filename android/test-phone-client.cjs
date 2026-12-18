@@ -58,7 +58,7 @@ function client(language='ar-SA') {
     document:{documentElement:root.querySelector('html'),body:root.querySelector('body'),createElement:name=>new Element(name),
       getElementById:byId,querySelector:s=>root.querySelector(s),querySelectorAll:s=>root.querySelectorAll(s)},
     location:{hash:'#'+'1'.repeat(48),pathname:'/'},history:{replaceState(){}},navigator:{language},
-    performance:{now:()=>clock},crypto:require('node:crypto').webcrypto,AbortController,Blob,
+    performance:{now:()=>clock},Date:class extends Date { static now(){return clock;} },crypto:require('node:crypto').webcrypto,AbortController,Blob,
     URL:{createObjectURL(blob){downloads.push(blob);return 'blob:phone-'+downloads.length;},revokeObjectURL(url){revoked.push(url);}},
     confirm:()=>confirmReplies.shift()??false,addEventListener:(event,action)=>root.addEventListener(event,action),
     setTimeout(fn,delay){const id=++serial;timers.set(id,{fn,at:clock+delay});return id;},
@@ -74,7 +74,8 @@ function client(language='ar-SA') {
     return node.children.reduce((a,n)=>{const child=liveCounts(n);return {nodes:a.nodes+child.nodes,listeners:a.listeners+child.listeners};},
       {nodes:1,listeners:Object.values(node.listeners).reduce((n,handlers)=>n+handlers.length,0)});
   }
-  return {$:byId,keys:root.querySelectorAll('[data-key]'),document:sandbox.document,requests,downloads,revoked,confirmReplies,advance,timers,liveCounts,hide:()=>root.fire('pagehide'),get focus(){return active;}};
+  return {$:byId,keys:root.querySelectorAll('[data-key]'),document:sandbox.document,requests,downloads,revoked,confirmReplies,advance,timers,liveCounts,
+    resumeAfter(ms){clock+=ms;root.fire('visibilitychange');},hide:()=>root.fire('pagehide'),get focus(){return active;}};
 }
 const state = {
   ok:true, revision:1,
@@ -216,5 +217,10 @@ async function lifecycleTests() {
   assert.equal(c.$('announcements').children.length,0);assert(c.$('settings-tab').disabled);assert.equal(r.length,3);
   const leaving=client();await load(leaving);leaving.$('text').value='private note';leaving.hide();
   assert.equal(leaving.$('text').value,'');assert.equal(leaving.$('mosqueName').value,'');assert.equal(leaving.timers.size,0);
+  const locked=client();await load(locked);
+  locked.resumeAfter(2000);assert.equal(locked.$('mosqueName').value,state.settings.mosqueName);
+  locked.$('download').click();locked.resumeAfter(900000);await settle();
+  assert(locked.requests[2].options.signal.aborted);assert.equal(locked.downloads.length,0);
+  assert.equal(locked.$('mosqueName').value,'');assert(locked.$('settings-tab').disabled);assert.equal(locked.timers.size,0);
 }
 (async()=>{for(const test of [assetTests,remoteTests,editorTests,validationTests,legacyFridayTests,backupTests,largeBackupTests,lifecycleTests]){await test();console.log('PASS '+test.name);}})().catch(e=>{console.error(e);process.exitCode=1;});

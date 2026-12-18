@@ -2,20 +2,20 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),cp=require('node:child_process');
 const root=path.resolve(__dirname,'..'),generator=require('../dev/generate-device-profiles.cjs');
 const datasetPath=path.join(root,'android/device-profiles.json'),bytes=fs.readFileSync(datasetPath),data=JSON.parse(bytes),checks=[];
-const DATA_SHA='1e29dad1ae1a7d8e572c96caa0fc66c9006ef50dfb84da6f40c8825830251fd1';
+const DATA_SHA='3b6679be2978a0a7525c377789644983b1cea91bc7aa6c4f1817844e9d11c859';
 function test(name,run){try{run();checks.push({name,pass:true});}catch(error){checks.push({name,pass:false,error:error.stack});}}
 function find(dir,name){if(!fs.existsSync(dir))return null;for(const item of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,item.name);if(item.isDirectory()){const found=find(file,name);if(found)return found;}else if(item.name===name)return file;}return null;}
 test('Pinned compact catalogue records the upstream data and the previous eligibility baseline',()=>{
-  assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),DATA_SHA);assert.deepEqual(Object.keys(data),['schemaVersion','source','profiles','restoreOnly']);assert.equal(data.schemaVersion,2);assert.deepEqual(data.source,{repository:generator.REPOSITORY,commit:generator.PIN,baselineCommit:generator.BASELINE_PIN,license:'MIT'});assert.equal(data.profiles.length,508);
+  assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),DATA_SHA);assert.deepEqual(Object.keys(data),['schemaVersion','source','profiles','restoreOnly']);assert.equal(data.schemaVersion,2);assert.deepEqual(data.source,{repository:generator.REPOSITORY,commit:generator.PIN,baselineCommit:generator.BASELINE_PIN,license:'MIT'});assert.equal(data.profiles.length,542);
   const ids=new Set();for(const row of data.profiles){assert.deepEqual(Object.keys(row),['id','brand','osMajor','modelSlug','packages']);assert.match(row.id,/^[a-z0-9][a-z0-9-]{0,127}$/);assert(!ids.has(row.id));ids.add(row.id);assert.equal(typeof row.brand,'string');assert(row.brand.length>0&&row.brand.length<=128);assert(row.osMajor===null||(Number.isInteger(row.osMajor)&&row.osMajor>0&&row.osMajor<100));assert.equal(row.modelSlug,generator.modelSlug(row.id,row.brand));assert(Array.isArray(row.packages));assert.equal(new Set(row.packages).size,row.packages.length);for(const name of row.packages){assert(generator.PACKAGE.test(name));assert(name.length<=255);}}
-  assert.equal(data.profiles.reduce((n,row)=>n+row.packages.length,0),8996);assert.equal(data.profiles.filter(row=>row.osMajor===null).length,10);
+  assert.equal(data.profiles.reduce((n,row)=>n+row.packages.length,0),8934);assert.equal(data.profiles.filter(row=>row.osMajor===null).length,11);
 });
 test('Withdrawn names are reserved for recorded recovery and cannot appear in built-in or model suggestions',()=>{
   const active=new Set(data.profiles.flatMap(row=>row.packages));
   const native=fs.readFileSync(path.join(root,'android/src/sa/mosque/display/DeviceSetup.java'),'utf8');
-  assert.equal(data.restoreOnly.length,39);assert.equal(new Set(data.restoreOnly).size,39);
+  assert.equal(data.restoreOnly.length,46);assert.equal(new Set(data.restoreOnly).size,46);
   for(const name of data.restoreOnly){assert(generator.PACKAGE.test(name));assert(!active.has(name));assert(!native.includes('{"'+name+'",'));}
-  for(const name of ['com.tcl.exhibit','com.tcl.usercenter','com.nvidia.ota','com.coocaa.os.upgrade','com.amazon.providers.contentsupport'])assert(data.restoreOnly.includes(name));
+  for(const name of ['com.tcl.suspension','com.mediatek.backgrounddetection','com.tcl.exhibit','com.tcl.usercenter','com.nvidia.ota','com.coocaa.os.upgrade','com.amazon.providers.contentsupport'])assert(data.restoreOnly.includes(name));
   const newModel=data.profiles.find(row=>row.id==='artel-a55lu8500');assert.equal(newModel.osMajor,14);assert.deepEqual(newModel.packages,[]);
   const mixed=data.profiles.find(row=>row.id==='xiaomi-mitv-axso2');assert.equal(mixed.osMajor,null);assert.deepEqual(mixed.packages,[]);
 });
@@ -31,27 +31,28 @@ test('Only explicit numeric Android or Google TV versions are parsed',()=>{
   assert.equal(generator.osMajor('Fire OS 7.7.1.7 / Android 9'),9);assert.equal(generator.osMajor('Google TV 14 (SDK 34)'),14);
 });
 test('License and NOTICE preserve pinned attribution without importing scripts, notes, fonts, or device validation claims',()=>{
-  const license=fs.readFileSync(path.join(root,'licenses/CleanYourTV-MIT.txt'),'utf8'),notice=fs.readFileSync(path.join(root,'licenses/CleanYourTV-NOTICE.txt'),'utf8');assert(license.startsWith('MIT License\n\nCopyright (c) 2026 Gathin\n'));assert(license.includes('Permission is hereby granted'));assert(license.includes('The Outfit typeface'));assert(notice.includes(generator.PIN));assert(notice.includes(generator.BASELINE_PIN));assert(notice.includes('508 upstream model records'));assert(!data.profiles.some(row=>'notes' in row||'tv' in row||'deviceAlias' in row));
+  const license=fs.readFileSync(path.join(root,'licenses/CleanYourTV-MIT.txt'),'utf8'),notice=fs.readFileSync(path.join(root,'licenses/CleanYourTV-NOTICE.txt'),'utf8');assert(license.startsWith('MIT License\n\nCopyright (c) 2026 Gathin\n'));assert(license.includes('Permission is hereby granted'));assert(license.includes('The Outfit typeface'));assert(notice.includes(generator.PIN));assert(notice.includes(generator.BASELINE_PIN));assert(notice.includes('542 upstream model records'));assert(!data.profiles.some(row=>'notes' in row||'tv' in row||'deviceAlias' in row));
 });
 const publicOnly=process.env.MOSQUE_DEVICE_PROFILES_PUBLIC_ONLY==='1';
 let sourceVerification={performed:false,skipped:true,reason:publicOnly?'Raw-source audit explicitly skipped for public-source CI simulation; public asset hash and actual JVM tests still run.':'Pinned raw archive/tree are absent from this checkout (normal in public CI); public asset hash and actual JVM tests still run.'};
 const hasSnapshots=Object.values(generator.sources).every(source=>[source.archive,source.tree].every(file=>fs.existsSync(path.join(root,'research',file))));
-if(!publicOnly&&hasSnapshots)test('Both pinned raw snapshots regenerate the exact catalogue without extending package eligibility',()=>{
+if(!publicOnly&&hasSnapshots)test('All three pinned raw snapshots regenerate the exact catalogue without extending package eligibility',()=>{
   const r=generator.generate({write:false});
-  assert.equal(r.current.verified.length,1017);assert.equal(r.baseline.verified.length,833);
+  assert.equal(r.current.verified.length,1085);assert.equal(r.reviewed.verified.length,1017);assert.equal(r.baseline.verified.length,833);
   assert.equal(Buffer.compare(Buffer.from(r.json),bytes),0);assert.equal(Buffer.compare(r.license,fs.readFileSync(path.join(root,'licenses/CleanYourTV-MIT.txt'))),0);
   assert.equal(r.notice,fs.readFileSync(path.join(root,'licenses/CleanYourTV-NOTICE.txt'),'utf8'));
   const oldById=new Map(r.baseline.profiles.map(row=>[row.id,row])),currentById=new Map(r.current.profiles.map(row=>[row.id,row]));
+  const reviewedById=new Map(r.reviewed.profiles.map(row=>[row.id,row]));
   const recovery=new Set([...data.restoreOnly,...data.profiles.flatMap(row=>row.packages)]);
   assert.deepEqual(recovery,new Set(r.baseline.profiles.flatMap(row=>row.packages)));
-  assert.equal(r.withdrawn.length,18);for(const name of r.withdrawn)assert(data.restoreOnly.includes(name));
+  assert.equal(r.withdrawn.length,25);for(const name of r.withdrawn)assert(data.restoreOnly.includes(name));
   for(const row of data.profiles){
     const prior=oldById.get(row.id),latest=currentById.get(row.id);
     if(!prior||!row.osMajor||prior.osMajor!==row.osMajor)assert.deepEqual(row.packages,[]);
-    for(const name of row.packages){assert(prior.packages.includes(name));assert(latest.packages.includes(name));assert(!r.withdrawn.includes(name));}
+    for(const name of row.packages){assert(prior.packages.includes(name));assert(latest.packages.includes(name));assert(reviewedById.get(row.id).packages.includes(name));assert(!r.withdrawn.includes(name));}
   }
-  assert.equal(data.profiles.filter(row=>!oldById.has(row.id)).length,92);
-  sourceVerification={performed:true,commit:generator.PIN,verifiedRawBlobs:1017,baselineCommit:generator.BASELINE_PIN,baselineVerifiedRawBlobs:833,archiveFullyExtracted:false,upstreamCodeExecuted:false};
+  assert.equal(data.profiles.filter(row=>!oldById.has(row.id)).length,126);
+  sourceVerification={performed:true,commit:generator.PIN,verifiedRawBlobs:1085,previousVerifiedRawBlobs:1017,baselineCommit:generator.BASELINE_PIN,baselineVerifiedRawBlobs:833,archiveFullyExtracted:false,upstreamCodeExecuted:false};
 });
 test('Actual Java matcher refuses guessing and accepts only an exact nonambiguous OEM/model/version',()=>{
   const windows=process.platform==='win32',binary=name=>name+(windows?'.exe':''),javaRoot=process.env.MOSQUE_JAVA_HOME||process.env.JAVA_HOME,javac=javaRoot?path.join(javaRoot,'bin',binary('javac')):find(path.join(root,'.android-tools/jdk'),binary('javac'));

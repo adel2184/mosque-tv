@@ -9,11 +9,12 @@
   function sanitize(value){
     if(typeof value!=='string')fail('Report text must be a string.');
     return value.replace(/[٠-٩۰-۹]/g,function(c){var n=c.charCodeAt(0);return String(n>=1776?n-1776:n-1632);})
-      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,'')
-      .replace(/\b(authorization)\s*[:=]\s*[^\n]+/gi,'$1=[redacted]')
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,'')
+      // Copied JSON and logs can contain quoted labels, spaces and punctuation inside secrets.
+      // Keep the next line of the operator's note, even if a quoted value is incomplete.
+      .replace(/\b(authorization|api[ _-]?key|(?:access|refresh|auth)[ _-]?token|token|password|passwd|secret|ssid|serial(?:[ _-]?number)?|session(?:[ _-]?id)?|latitude|longitude)["']?\s*[:=]\s*[^\r\n]*/gi,'$1=[redacted]')
       .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi,'Bearer [redacted]')
-      .replace(/\b(api[_-]?key|access[_-]?token|token|password|passwd|secret|ssid|serial(?:number)?|session(?:id)?|latitude|longitude)\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,'$1=[redacted]')
-      .replace(/(اسم\s*الشبكة|الرقم\s*التسلسلي|كلمة\s*المرور|رمز\s*الوصول)\s*[:=]\s*[^\n]+/g,'$1=[redacted]')
+      .replace(/(اسم\s*الشبكة|الرقم\s*التسلسلي|كلمة\s*المرور|رمز\s*الوصول)["']?\s*[:=]\s*[^\r\n]*/g,'$1=[redacted]')
       .replace(/\b[A-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+\b/gi,'[redacted]')
       .replace(/\b(?:https?:\/\/|www\.)[^\s<>"']+/gi,'[redacted]')
       .replace(/\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b/gi,'[redacted]')

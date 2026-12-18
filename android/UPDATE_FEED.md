@@ -8,7 +8,7 @@ Set them to the public GitHub repository that publishes this app. The updater re
 non-draft, non-prerelease release. `metadataAsset` defaults to `update.json`.
 
 Attach `update.json`, `mosque-display-tv.apk` and `SHA256SUMS.txt` to the same
-stable GitHub Release. The v2.5.2 feed generated from the signed APK is
+stable GitHub Release. The previous v2.5.2 release provides this example
 
 ```json
 {
@@ -24,6 +24,11 @@ stable GitHub Release. The v2.5.2 feed generated from the signed APK is
   }
 }
 ```
+
+From v2.5.3 the TV requires the exact tag `v` followed by the feed's
+`versionName`. It checks GitHub's SHA-256 digest for each asset when provided.
+The downloaded APK must still match the feed hash and the installed signer
+even if GitHub supplies no digest for an older asset.
 
 The TV reads the attached `update.json`. Generate it after signing each APK and
 verify both files against `SHA256SUMS.txt`. Keep versionName/code/minSdk

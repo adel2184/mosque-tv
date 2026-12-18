@@ -6,7 +6,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.util.Collections;
 import java.util.concurrent.*;
 
 /** Temporary, paired LAN remote. No cloud, arbitrary URLs, filesystem routes or shell commands. */
@@ -21,6 +20,7 @@ final class LocalPhoneServer {
     }
     interface Platform {
         long now();
+        boolean lanAvailable();
         void post(Runnable action);
         default void clearPending() { }
         InputStream openPage() throws IOException;
@@ -63,7 +63,7 @@ final class LocalPhoneServer {
 
     synchronized String startReserved(long sessionId, String ip) throws IOException {
         if (sessionId != sessionGeneration || running) throw new IOException("closed session");
-        if (ip.isEmpty()) throw new IOException("لا توجد شبكة محلية. صِل التلفاز والجوال بشبكة واحدة؛ لا يلزم اتصال الإنترنت.");
+        if (ip.isEmpty() || !platform.lanAvailable()) throw new IOException("Local network unavailable");
         SecureRandom source = new SecureRandom();
         byte[] random = new byte[24]; source.nextBytes(random);
         StringBuilder secret = new StringBuilder(); for (byte b : random) secret.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
@@ -106,7 +106,7 @@ final class LocalPhoneServer {
     long session() { return sessionGeneration; }
     synchronized boolean current(long session) {
         long now = platform.now();
-        return running && session == sessionGeneration && now < expires && !approval.expired(now);
+        return running && session == sessionGeneration && platform.lanAvailable() && now < expires && !approval.expired(now);
     }
     synchronized void stop(long session) { if (session == sessionGeneration) stop(); }
     synchronized boolean waiting(long session) { return current(session) && approval.waiting(); }
@@ -130,15 +130,6 @@ final class LocalPhoneServer {
         }
         if (!approval.matches(clientId, peer)) return null;
         return approval.waiting() ? approval.code : "";
-    }
-    static String localAddress() {
-        try {
-            for (NetworkInterface net : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (!net.isUp() || net.isLoopback()) continue;
-                for (InetAddress ip : Collections.list(net.getInetAddresses())) if (ip instanceof Inet4Address && ip.isSiteLocalAddress()) return ip.getHostAddress();
-            }
-        } catch (Exception ignored) { }
-        return "";
     }
     private String line(InputStream in, long deadline) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();

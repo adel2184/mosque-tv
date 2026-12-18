@@ -48,25 +48,34 @@ final class SetupFetchHttp {
         if(cancel.cancelled()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("cancelled");
         if(System.nanoTime()>=deadline)throw new InterruptedIOException("deadline");
     }
+    private static int timeoutMillis(long deadline,int maximum) throws InterruptedIOException {
+        long remaining=deadline-System.nanoTime();
+        if(remaining<=0)throw new InterruptedIOException("deadline");
+        // Zero disables timeouts on HttpURLConnection, even for a sub-millisecond budget.
+        return (int)Math.max(1,Math.min(maximum,remaining/1_000_000L));
+    }
     static byte[] read(HttpURLConnection connection,int remaining,long deadline,Cancellation cancel) throws IOException {
         int maximum=Math.min(RESPONSE_LIMIT,remaining);
         if(maximum<=0)throw new IOException("total size limit");
         try {
             check(deadline,cancel);
-            connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(8000);connection.setReadTimeout(12000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(timeoutMillis(deadline,8000));
+            connection.setReadTimeout(timeoutMillis(deadline,12000));
             connection.setRequestMethod("GET");connection.setUseCaches(false);
             connection.setRequestProperty("Accept","application/json");connection.setRequestProperty("Accept-Encoding","identity");
             connection.setRequestProperty("Cache-Control","no-store");connection.setRequestProperty("Cookie","");connection.setRequestProperty("Cookie2","");
             connection.setRequestProperty("User-Agent","MosqueDisplay-SetupTimetable/1");
             if(connection.getResponseCode()!=200)throw new IOException("HTTP status");
+            check(deadline,cancel);
             String contentType=connection.getContentType();
             if(contentType==null||!"application/json".equals(contentType.split(";",2)[0].trim().toLowerCase(Locale.ROOT)))throw new IOException("not JSON");
             long declared=connection.getContentLengthLong();if(declared>maximum)throw new IOException("response size limit");
             try(InputStream input=connection.getInputStream();ByteArrayOutputStream output=new ByteArrayOutputStream()){
                 byte[] buffer=new byte[8192];int count;
                 while(true){
-                    check(deadline,cancel);long left=Math.max(1,(deadline-System.nanoTime())/1_000_000);
-                    connection.setReadTimeout((int)Math.min(12000,left));
+                    check(deadline,cancel);
+                    connection.setReadTimeout(timeoutMillis(deadline,12000));
                     count=input.read(buffer);if(count<0)break;
                     if(output.size()+count>maximum)throw new IOException("response size limit");
                     output.write(buffer,0,count);

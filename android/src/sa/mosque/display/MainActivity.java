@@ -146,8 +146,8 @@ public final class MainActivity extends Activity {
         webView.requestFocus();
     }
 
-    private LocalPhoneServer createPhoneServer() {
-        return new LocalPhoneServer(new AndroidPhonePlatform(this), new LocalPhoneServer.Host() {
+    private LocalPhoneServer createPhoneServer(AndroidPhonePlatform platform) {
+        return new LocalPhoneServer(platform, new LocalPhoneServer.Host() {
             @Override public void key(String key) { runOnUiThread(() -> phoneKey(key)); }
             @Override public void text(String text) { runOnUiThread(() -> phoneText(text)); }
             @Override public void confirmPhone(long session, String code) { confirmPhonePairing(session, code); }
@@ -160,7 +160,7 @@ public final class MainActivity extends Activity {
             @Override public void pairingExpired(long session) {
                 if (phoneDialogSession == session && phoneDialog != null && phoneDialog.isShowing()) {
                     phoneDialog.dismiss();
-                    publishNotice(ui("انتهت مهلة الاقتران. افتح اقتران الجوال للمحاولة مجددًا.", "Pairing timed out. Open phone pairing to try again."));
+                    publishNotice(ui("انتهت جلسة الاقتران. تأكد من الشبكة المحلية وافتح اقتران الجوال مجددًا.", "Pairing ended. Check the local network and open phone pairing again."));
                 }
             }
         });
@@ -577,7 +577,8 @@ public final class MainActivity extends Activity {
     private void showPhonePairing() {
         if (!operatorAllowed()) return;
         closePhonePairing();
-        final LocalPhoneServer owner = createPhoneServer();
+        final AndroidPhonePlatform platform = new AndroidPhonePlatform(this);
+        final LocalPhoneServer owner = createPhoneServer(platform);
         phone = owner;
         final long session = owner.reserve();
         LinearLayout view = new LinearLayout(this);
@@ -599,7 +600,7 @@ public final class MainActivity extends Activity {
         // address invalidates it before a listener can be created by the worker.
         qrWorker = new Thread(() -> {
             try {
-                String link = owner.startReserved(session, LocalPhoneServer.localAddress());
+                String link = owner.startReserved(session, platform.watchLan());
                 if (!owner.current(session)) return;
                 Bitmap bitmap = phoneQrBitmap(link);
                 runOnUiThread(() -> {
@@ -611,6 +612,8 @@ public final class MainActivity extends Activity {
                     qrWorker = null;
                 });
             } catch (Exception error) {
+                // Closing the dialog may have raced with registration on this worker.
+                platform.closeLan();
                 runOnUiThread(() -> {
                     if (phoneDialog != dialog || phoneDialogSession != session) return;
                     closePhonePairing();

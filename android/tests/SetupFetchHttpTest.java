@@ -33,6 +33,13 @@ public final class SetupFetchHttpTest {
         server.createContext("/short",exchange->{exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(200,200);try(OutputStream out=exchange.getResponseBody()){out.write(new byte[10]);}catch(IOException ignored){}finally{exchange.close();}});
         server.createContext("/429",exchange->{exchange.sendResponseHeaders(429,-1);exchange.close();});
         server.createContext("/slow",exchange->{exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(200,0);try(OutputStream out=exchange.getResponseBody()){out.write(123);out.flush();try{Thread.sleep(500);}catch(InterruptedException ignored){}}finally{exchange.close();}});
+        server.createContext("/late-headers",exchange->{
+            try {
+                Thread.sleep(1200);
+                exchange.sendResponseHeaders(200,-1);
+            } catch(InterruptedException ignored){Thread.currentThread().interrupt();}
+            finally{exchange.close();}
+        });
         server.start();String base="http://127.0.0.1:"+server.getAddress().getPort();
         try{
             byte[] result=SetupFetchHttp.read(connection(base,"/good"),SetupFetchHttp.TOTAL_LIMIT,System.nanoTime()+3_000_000_000L,()->false);
@@ -46,6 +53,13 @@ public final class SetupFetchHttpTest {
             int before=requests.get();reject(base,"/good",SetupFetchHttp.TOTAL_LIMIT,System.nanoTime()+2_000_000_000L,()->true);check(requests.get()==before,"cancel before network");
             reject(base,"/good",10,System.nanoTime()+2_000_000_000L,()->false);
             long started=System.nanoTime();reject(base,"/slow",SetupFetchHttp.TOTAL_LIMIT,started+120_000_000L,()->false);check(System.nanoTime()-started<2_000_000_000L,"bounded deadline");
+            HttpURLConnection late=connection(base,"/late-headers");
+            boolean timedOut=false;
+            try{SetupFetchHttp.read(late,SetupFetchHttp.TOTAL_LIMIT,System.nanoTime()+200_000_000L,()->false);}
+            catch(java.net.SocketTimeoutException expected){timedOut=true;}
+            check(timedOut,"timeout before late headers");
+            check(late.getConnectTimeout()>0&&late.getConnectTimeout()<=200,"initial connection uses remaining budget");
+            check(late.getReadTimeout()>0&&late.getReadTimeout()<=200,"initial read uses remaining budget");
             jsonReject("<html>bad</html>".getBytes(),"no HTML objects");jsonReject("[]".getBytes(),"no root arrays");
             jsonReject(new byte[]{123,34,120,34,58,34,(byte)0xc3,40,34,125},"malformed UTF8");
             jsonReject("{\"x\":\"\u0000\"}".getBytes(StandardCharsets.UTF_8),"no NUL");

@@ -15,6 +15,14 @@ public final class UpdateRules {
     public static boolean safeAssetName(String name) {
         return name != null && name.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,150}");
     }
+    public static boolean releaseMatches(String tag, String version) {
+        return version != null && version.length() <= 64 && version.matches("[0-9]+\\.[0-9]+\\.[0-9]+")
+                && ("v" + version).equals(tag);
+    }
+    public static boolean matchesPublishedDigest(String digest, String sha256) {
+        // Older GitHub assets can have a null digest. The APK hash and signer are always checked.
+        return sha256(sha256) && (digest == null || ("sha256:" + sha256).equalsIgnoreCase(digest));
+    }
     public static boolean allowedTransport(String value) {
         try {
             URI uri = new URI(value);
@@ -27,12 +35,12 @@ public final class UpdateRules {
         } catch (Exception ignored) { return false; }
     }
     public static boolean repoAsset(String value, String owner, String repo, String tag, String asset) {
-        if (!validRepository(owner, repo) || !safeAssetName(asset) || tag == null || tag.isEmpty()) return false;
+        if (!validRepository(owner, repo) || !safeAssetName(asset) || !safeAssetName(tag)) return false;
         try {
             URI uri = new URI(value);
             String expected = "/" + owner + "/" + repo + "/releases/download/" + tag + "/" + asset;
             return allowedTransport(value) && "github.com".equalsIgnoreCase(uri.getHost())
-                    && uri.getRawQuery() == null && expected.equals(uri.getPath());
+                    && uri.getRawQuery() == null && expected.equals(uri.getRawPath());
         } catch (Exception ignored) { return false; }
     }
     public static boolean allowedRedirect(String original, String next) {

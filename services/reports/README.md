@@ -13,12 +13,12 @@
 أداة الوكيل أو الكمبيوتر تحتاج Node 24 أو أحدث فقط، بلا ADB أو حزم إضافية:
 
 ```text
-node optimize/share.cjs --preview --problem --owner "تعذر فتح الإعدادات" "ملاحظة إضافية" --app-version 2.5.1
+node optimize/share.cjs --preview --problem --owner "تعذر فتح الإعدادات" "ملاحظة إضافية" --app-version 2.5.3
 node optimize/share.cjs --preview --setup --owner "اكتمل الإعداد" --out reviewed-report.json
 node optimize/share.cjs --send "PATH_PRINTED_BY_PREVIEW" --confirm
 ```
 
-الأمر الأول يحفظ ملفًا منقحًا في مجلد النظام المؤقت ويطبع محتواه ومساره؛ لا يرسل شيئًا. `--out` يحدد مكانًا تختاره ولا يستبدل ملفًا موجودًا. راجع الملف قبل أمر الإرسال؛ يلزم `--confirm` صراحةً، ويُرسل نفس محتواه دون إضافة بيانات جهاز. الإصدار الافتراضي 2.5.1؛ حدد الإصدار الفعلي عند الإبلاغ عن نسخة أخرى. غلاف POSIX هو `optimize/share.sh` بالوسائط نفسها.
+الأمر الأول يحفظ ملفًا منقحًا في مجلد النظام المؤقت ويطبع محتواه ومساره؛ لا يرسل شيئًا. `--out` يحدد مكانًا تختاره ولا يستبدل ملفًا موجودًا. راجع الملف قبل أمر الإرسال؛ يلزم `--confirm` صراحةً، ويُرسل نفس محتواه دون إضافة بيانات جهاز. الإصدار الافتراضي 2.5.3؛ حدد الإصدار الفعلي عند الإبلاغ عن نسخة أخرى. غلاف POSIX هو `optimize/share.sh` بالوسائط نفسها.
 
 ## المخطط والخصوصية
 
@@ -30,7 +30,7 @@ node optimize/share.cjs --send "PATH_PRINTED_BY_PREVIEW" --confirm
   "category": "problem",
   "message": "Operator-reviewed note",
   "notes": "",
-  "appVersion": "2.5.1",
+  "appVersion": "2.5.3",
   "androidApi": 30,
   "manufacturer": "TCL",
   "setup": { "disabledCount": 0, "restoredCount": 0 },
@@ -47,7 +47,7 @@ node optimize/share.cjs --send "PATH_PRINTED_BY_PREVIEW" --confirm
 
 ## التشغيل والنشر
 
-من مجلد `services/reports` ثبّت الاعتماد المثبت `@netlify/blobs@11.1.10` ثم انشر عبر مشروع Netlify الخاص بالمالك. مجلد النشر `public` والدوال `netlify/functions`، وتبقى مصادر الدوال خارج الملفات العامة. مجلد `.netlify` وnode_modules متجاهلان محليًا. لا يلزم رمز API في المتصفح أو APK أو CLI.
+من مجلد `services/reports` ثبّت الاعتماد المثبت `@netlify/blobs@11.1.15` ثم انشر عبر مشروع Netlify الخاص بالمالك. مجلد النشر `public` والدوال `netlify/functions`، وتبقى مصادر الدوال خارج الملفات العامة. مجلد `.netlify` وnode_modules متجاهلان محليًا. لا يلزم رمز API في المتصفح أو APK أو CLI.
 
 تستخدم الدالة متجر `reports-production` الدائم فقط عندما يقرر سياق Netlify أن النشر production وpublished=true. أي سياق آخر يستخدم `getDeployStore` باسم `reports-testing` المعزول؛ لا تختبر الكتابة في مخزن الإنتاج. تقرأ الدالة تقاريرها داخليًا فقط للتحقق من تكرار nonce، ولا تعيد محتواها للعامة. يقرأ المالك التقارير ويحذفها من **Data & Storage → Blobs** في لوحة Netlify. لا تستخدم رابط Blob عامًا.
 

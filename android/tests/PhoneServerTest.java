@@ -15,6 +15,7 @@ public final class PhoneServerTest {
     private final AtomicInteger applied = new AtomicInteger(), saved = new AtomicInteger(), texts = new AtomicInteger();
     private final BlockingQueue<String> pending = new LinkedBlockingQueue<>();
     private volatile boolean hold;
+    private volatile boolean connected = true;
     private volatile String lastCommand = "", captured = "";
     private String token, host;
     private int port;
@@ -24,6 +25,7 @@ public final class PhoneServerTest {
     private PhoneServerTest() {
         LocalPhoneServer.Platform platform = new LocalPhoneServer.Platform() {
             public long now() { return time.get(); }
+            public boolean lanAvailable() { return connected; }
             public void post(Runnable action) { main.execute(action); }
             public void clearPending() { main.getQueue().clear(); }
             public InputStream openPage() throws IOException {
@@ -156,6 +158,14 @@ public final class PhoneServerTest {
             require(!server.activeRequest(nonce));
         } finally { phone.shutdownNow(); }
 
+        start();
+        pair();
+        long disconnected = server.session();
+        connected = false;
+        require(!server.current(disconnected));
+        waitStopped();
+        connected = true;
+        require(!server.current(disconnected));
         for (int i = 0; i < 8; i++) { start(); server.stop(); }
         waitStopped();
     }

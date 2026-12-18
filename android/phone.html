@@ -45,11 +45,11 @@ summary{font-size:1.03rem;font-weight:650;cursor:pointer;min-height:34px}details
 <span></span><button data-key="up" data-aria="up" disabled>▲</button><span></span>
 <button data-key="left" data-aria="left" disabled>◀</button><button data-key="ok" disabled>OK</button><button data-key="right" data-aria="right" disabled>▶</button>
 <button data-key="back" data-i="back" disabled>رجوع</button><button data-key="down" data-aria="down" disabled>▼</button><button data-key="menu" data-i="tvMenu" disabled>القائمة</button>
-</div><label class="field"><span data-i="quickText"></span><textarea id="text" maxlength="2000" rows="3" disabled></textarea></label>
+</div><label class="field"><span data-i="quickText"></span><textarea id="text" autocomplete="off" maxlength="2000" rows="3" disabled></textarea></label>
 <button type="button" id="send" data-i="send" disabled></button></div><p class="pair-note"><small data-i="pairNote"></small></p>
 </section>
 <section id="settings-panel" role="tabpanel" aria-labelledby="settings-tab" hidden>
-<form id="editor" novalidate><fieldset id="editor-fields" disabled>
+<form id="editor" autocomplete="off" novalidate><fieldset id="editor-fields" disabled>
 <details open><summary data-i="identity"></summary><label class="field"><span data-i="name"></span><input id="mosqueName" maxlength="180" type="text" required dir="auto"></label><label class="field"><span data-i="district"></span><input id="neighborhood" maxlength="180" type="text" dir="auto"></label></details>
 <details><summary data-i="announcements"></summary><div id="announcements"></div><button type="button" class="add" id="add-ann" data-i="addAnn"></button></details>
 <details><summary data-i="schedule"></summary><h2 data-i="iqama"></h2><div id="offsets" class="fields"></div>
@@ -121,7 +121,8 @@ const words = {
 let language = /^en\b/i.test(navigator.language || '') ? 'en' : 'ar';
 const t = key => words[key][language === 'en' ? 1 : 0];
 let client = '', approved = false, commandSequence = 0;
-let expiryTimer = null;
+let expiryTimer = null, expiresAt = 0;
+const activeRequests = new Set();
 let snapshot = null, importedBackup = null, pending = false, dirty = false, stale = false;
 let connectionKey = 'checking', formKey = '', formError = false;
 // Restore carries both the full backup and the phone's reviewed edits.
@@ -151,7 +152,9 @@ function syncControls() {
 }
 function finishPairing(key) {
   approved=false; ++commandSequence; token=''; client='';
-  clearTimeout(expiryTimer); expiryTimer=null;
+  clearTimeout(expiryTimer); expiryTimer=null; expiresAt=0;
+  for(const controller of activeRequests) controller.abort();
+  activeRequests.clear();
   snapshot=null; importedBackup=null; dirty=false; stale=false;
   $('announcements').replaceChildren(); $('overrides').replaceChildren();
   document.querySelectorAll('input,select,textarea').forEach(node=>{node.value='';node.checked=false;});
@@ -160,6 +163,7 @@ function finishPairing(key) {
 }
 async function request(route,body,timeout,receive) {
   const controller=new AbortController();
+  activeRequests.add(controller);
   const timer=setTimeout(()=>controller.abort(),timeout);
   try {
     const response=await fetch(route,{
@@ -167,17 +171,19 @@ async function request(route,body,timeout,receive) {
       body:body?JSON.stringify(body):undefined,signal:controller.signal,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store'
     });
     return await receive(response);
-  } finally { clearTimeout(timer); }
+  } finally { activeRequests.delete(controller); clearTimeout(timer); }
 }
 async function pair() {
   const until=performance.now()+60000;
   while(token && performance.now()<until) {
     const requestedAt=performance.now();
+    const requestedWallTime=Date.now();
     const {status,data}=await request('/api/status',null,Math.min(5000,until-performance.now()),async r=>({status:r.status,data:r.ok?await r.json():null}));
     if(!token)return;
     if(performance.now()>=until) break;
     if(status===200 && data?.connected===true && Number.isInteger(data.expiresInMs) && data.expiresInMs<=900000) {
-      const remaining=data.expiresInMs-(performance.now()-requestedAt);
+      expiresAt=requestedWallTime+data.expiresInMs;
+      const remaining=Math.min(expiresAt-Date.now(),data.expiresInMs-(performance.now()-requestedAt));
       if(remaining<=0) {finishPairing('expired');return;}
       expiryTimer=setTimeout(()=>finishPairing('expired'),remaining);
       $('code').textContent=''; $('code').hidden=true; approved=true;
@@ -501,6 +507,10 @@ $('add-override').addEventListener('click',()=>{
 $('reload').addEventListener('click',()=>{if(!dirty || confirm(t('discard')))loadSettings();});
 $('download').addEventListener('click',downloadBackup); $('backupFile').addEventListener('change',importBackup);
 addEventListener('pagehide',()=>finishPairing('expired'),{once:true});
+// Mobile browsers can suspend timers while the phone is locked.
+addEventListener('visibilitychange',()=>{
+  if(expiresAt && Date.now()>=expiresAt) finishPairing('expired');
+});
 translate(); syncControls();
 try {
   if(!/^[0-9a-f]{48}$/.test(token)) throw Error('Invalid QR');

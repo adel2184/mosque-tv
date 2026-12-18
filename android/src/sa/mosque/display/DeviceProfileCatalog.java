@@ -27,9 +27,9 @@ final class DeviceProfileCatalog {
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int count;while((count=input.read(buffer))!=-1){if(bytes.size()+count>512*1024)throw new Exception("Size");bytes.write(buffer,0,count);}
             JSONObject data=new JSONObject(new String(bytes.toByteArray(),StandardCharsets.UTF_8));
             JSONObject provenance=data.getJSONObject("source");
-            if(data.getInt("schemaVersion")!=2||!"fe6cdcefa817da9f6facd3a17a3c5a086124f258".equals(provenance.getString("commit"))
+            if(data.getInt("schemaVersion")!=2||!"e48b61303a96f5b1af30b9b879355d3d8863c72a".equals(provenance.getString("commit"))
                     ||!"3cd274f866b71ec15e4f7d8c796514b0baa8033c".equals(provenance.getString("baselineCommit")))throw new Exception("Source");
-            JSONArray source=data.getJSONArray("profiles");if(source.length()!=508)throw new Exception("Count");
+            JSONArray source=data.getJSONArray("profiles");if(source.length()!=542)throw new Exception("Count");
             for(int i=0;i<source.length();i++){JSONObject row=source.getJSONObject(i);List<String> names=new ArrayList<>();JSONArray list=row.getJSONArray("packages");if(list.length()>1000)throw new Exception("Packages");
                 for(int j=0;j<list.length();j++){String name=packageName(list,j);names.add(name);packages.add(name);}
                 Integer os=row.isNull("osMajor")?null:row.getInt("osMajor");rows.add(new DeviceProfiles.Profile(row.getString("id"),row.getString("brand"),row.getString("modelSlug"),os,names));

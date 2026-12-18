@@ -17,7 +17,21 @@ const out=releaseBuild ? path.join(__dirname,'dist') : path.join(__dirname,'buil
 for(const part of ['classes','dex','assets/web','compiled-res'])fs.mkdirSync(path.join(work,part),{recursive:true});fs.mkdirSync(out,{recursive:true});
 // Some native SDK utilities use the Windows ANSI path API. Relative ASCII paths
 // keep the project usable even when its parent folder has an Arabic name.
-const run=(exe,args,quiet=false)=>{args=args.map(arg=>typeof arg==='string'&&arg.startsWith(root+path.sep)?path.relative(root,arg):arg);const result=cp.spawnSync(exe,args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:8*1024*1024});if(result.stdout&&!quiet)process.stdout.write(result.stdout);if(result.stderr)process.stderr.write(result.stderr);if(result.error)throw result.error;if(result.status!==0)throw Error(path.basename(exe)+' failed with exit '+result.status);return result;};
+const run = (exe, args, quiet = false) => {
+  args = args.map(arg => typeof arg === 'string' && arg.startsWith(root + path.sep)
+    ? path.relative(root, arg) : arg);
+  const result = cp.spawnSync(exe, args, {cwd:root, encoding:'utf8', windowsHide:true, maxBuffer:8*1024*1024});
+  if (result.stdout && !quiet) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw Error(path.basename(exe) + ' failed with exit ' + result.status);
+  // javac can report an internal error while closing a JAR and still exit successfully.
+  if (exe === javac && /An exception has occurred in the compiler|Exception in thread "main"|^java\.\S+(?:Exception|Error)\b/m.test(
+    (result.stdout || '') + '\n' + (result.stderr || ''))) {
+    throw Error('javac reported an internal error. Stopping before signing.');
+  }
+  return result;
+};
 const walk=(folder,extension)=>fs.readdirSync(folder,{withFileTypes:true}).flatMap(item=>{const full=path.join(folder,item.name);return item.isDirectory()?walk(full,extension):(!extension||full.endsWith(extension)?[full]:[]);});
 let html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 const bridge=fs.readFileSync(path.join(__dirname,'tv-bridge.js'),'utf8');new Function(bridge);

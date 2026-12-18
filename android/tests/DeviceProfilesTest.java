@@ -55,7 +55,7 @@ public final class DeviceProfilesTest {
             String[] fields=line.split("\t",-1);if(fields.length!=5)throw new IllegalArgumentException("Invalid fixture fields.");
             actual.add(new DeviceProfiles.Profile(fields[0],fields[1],fields[2],fields[3].equals("null")?null:Integer.valueOf(fields[3]),fields[4].isEmpty()?Collections.emptyList():Arrays.asList(fields[4].split(","))));
         }
-        check(actual.size()==508,"Actual shipped catalogue fixture count");
+        check(actual.size()==542,"Actual shipped catalogue fixture count");
         no(actual,"TCL","TCL","BeyondTV",9,"AMBIGUOUS_VARIANT");
         no(actual,"TCL","TCL","BeyondTV",11,"AMBIGUOUS_VARIANT");
         no(actual,"TCL","TCL","BeyondTV2",11,"NO_EXACT_MODEL");
